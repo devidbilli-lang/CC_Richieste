@@ -713,7 +713,10 @@ function prepAnagrafiche(a) {
   S.compPerPf = new Map(); for (const pf of S.stagioniPf.keys()) { const l = compsDi(pf); if (l.length) S.compPerPf.set(pf, l); }
   $('#dl-operatori').innerHTML = a.operatori.map(o => `<option value="${esc(o)}">`).join('');
   $('#dl-motivazioni').innerHTML = a.motivazioni.map(m => `<option value="${esc(m[0])}">${esc(m[1] || '')}</option>`).join('');
-  $('#dl-articoli').innerHTML = [...S.compPerPf.keys()].map(pf => `<option value="${esc(pf + ' — ' + (S.art.get(pf) || ''))}">`).join('');
+  // menu dell'articolo: una voce per collezione, così con lo stesso articolo (o la stessa descrizione) in più collezioni si sceglie quella giusta
+  S.artOpz = new Map();
+  for (const pf of S.compPerPf.keys()) for (const st of stagioniCon(pf)) S.artOpz.set(`${pf} — ${((S.artSt.get(pf + '|' + st) || {}).descr) || S.art.get(pf) || ''}${st ? ' — Coll. ' + st : ''}`, { pf, st });
+  $('#dl-articoli').innerHTML = [...S.artOpz.keys()].map(v => `<option value="${esc(v)}">`).join('');
   $('#dl-componenti').innerHTML = [...S.compSet].map(k => `<option value="${esc(k)}">`).join('');
 }
 async function caricaAnagrafiche() { prepAnagrafiche(await api('/api/anagrafiche')); }
@@ -1628,8 +1631,10 @@ function eventiNuove() {
     el.classList.remove('errato'); adattaCasella(el);
     if (f === 'sku') {
       if (e.type === 'input' && !S.compPerPf.has(codiceDaArt(el.value))) { n.sku = codiceDaArt(el.value); salvaNuoveLocale(); return; }
+      const o = S.artOpz && S.artOpz.get(el.value.trim()); // voce del menu: articolo e collezione insieme
       const cod = codiceDaArt(el.value); n.sku = cod; el.value = cod;
-      if (!stagioniCon(cod).includes(n.stagione)) n.stagione = stagDef(cod); // collezione più recente dell'articolo
+      if (o && o.pf === cod && stagioniCon(cod).includes(o.st)) n.stagione = o.st; // la collezione scelta nel menu
+      else if (!stagioniCon(cod).includes(n.stagione)) n.stagione = stagDef(cod); // collezione più recente dell'articolo
       if (!diPf(n.componente, cod) || !compNuova(n)) n.componente = '';
       n.preparazione = prepDi(cod, n.stagione); { const tp = $('td[data-k="preparazione"]', tr); if (tp) tp.innerHTML = cellaNuova(n, 'preparazione'); }
       const ts = $('td[data-k="stagione"]', tr); if (ts) ts.innerHTML = cellaNuova(n, 'stagione');
@@ -1901,7 +1906,7 @@ function formRiga(r, pre) {
     const p = codiceDaArt(art.value);
     const cur = $('#e-comp').value;
     if (soloStagione !== true) { // altro articolo: la collezione torna la più recente (o resta se l'articolo ce l'ha)
-      const st0 = $('#e-stag').value;
+      const o = S.artOpz && S.artOpz.get(art.value.trim()), st0 = o && o.pf === p ? o.st : $('#e-stag').value; // scelto dal menu: anche la collezione
       $('#e-stag').innerHTML = opzioniStagione(p, stagioniCon(p).includes(st0) ? st0 : stagDef(p));
       $('#e-stag').disabled = !S.compPerPf.has(p);
     }
