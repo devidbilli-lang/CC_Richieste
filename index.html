@@ -544,8 +544,11 @@ tr.sel td{background:#fff4d6!important}
 .av-date input.filtro-sel{padding:5px 10px}
 #av-mese{border-radius:999px;border:1px solid #9fd400;background:radial-gradient(circle at 30% 25%,#fff 0,#f4ffd6 45%,#d6ff6e 100%);box-shadow:0 2px 4px rgba(0,0,0,.18),inset 0 -2px 3px rgba(0,0,0,.07),inset 0 2px 2px rgba(255,255,255,.9);padding:5px 14px;font-weight:500;color:#111;cursor:pointer;transition:transform .12s,box-shadow .12s} /* mese a bolla come le preparazioni */
 #av-mese:focus{outline:none;transform:scale(1.04);box-shadow:0 0 0 3px rgba(189,255,35,.5),0 3px 6px rgba(0,0,0,.2),inset 0 2px 2px rgba(255,255,255,.9)}
-#r-tab tr.riga-nuova td[data-k="sku"] input,#r-tab tr.riga-nuova td[data-k="stagione"] select{border-radius:999px;border:1px solid #9fd400;background:radial-gradient(circle at 30% 25%,#fff 0,#f4ffd6 45%,#d6ff6e 100%);box-shadow:0 2px 4px rgba(0,0,0,.18),inset 0 -2px 3px rgba(0,0,0,.07),inset 0 2px 2px rgba(255,255,255,.9);padding-left:18px;padding-right:12px;font-weight:600;transition:transform .12s,box-shadow .12s}
-#r-tab tr.riga-nuova td[data-k="sku"] input:focus,#r-tab tr.riga-nuova td[data-k="stagione"] select:focus{outline:none;transform:scale(1.04);box-shadow:0 0 0 3px rgba(189,255,35,.5),0 3px 6px rgba(0,0,0,.2),inset 0 2px 2px rgba(255,255,255,.9)}
+#r-tab tr.riga-nuova td[data-k="sku"] input{border-radius:999px;border:1px solid #9fd400;background:radial-gradient(circle at 30% 25%,#fff 0,#f4ffd6 45%,#d6ff6e 100%);box-shadow:0 2px 4px rgba(0,0,0,.18),inset 0 -2px 3px rgba(0,0,0,.07),inset 0 2px 2px rgba(255,255,255,.9);padding-left:18px;padding-right:12px;font-weight:600;transition:transform .12s,box-shadow .12s}
+#r-tab tr.riga-nuova td[data-k="sku"] input:focus{outline:none;transform:scale(1.04);box-shadow:0 0 0 3px rgba(189,255,35,.5),0 3px 6px rgba(0,0,0,.2),inset 0 2px 2px rgba(255,255,255,.9)}
+/* Collezione delle righe nuove: si compila da sola con l'articolo scelto nel menu dello SKU → grigia come le altre celle automatiche */
+#r-tab tr.riga-nuova td[data-k="stagione"]{background:#e6e6e6!important}
+#r-tab tr.riga-nuova td[data-k="stagione"] .coll-auto{color:#555;font-weight:500;font-style:normal}
 /* Database › Componenti: colonne dei secondi colorate per reparto */
 table.foglio th.rep{color:#fff!important;font-weight:700!important;font-style:normal;letter-spacing:.2px}
 table.foglio th.rep-taglio{background:#2f80ed!important;border-bottom-color:#1c5fc0!important}
@@ -1217,6 +1220,13 @@ function salvaNuoveLocale() { store.set(chiaveNuove(), JSON.stringify({ scheda: 
 const SEP_COMP = ' - ';
 const pfDa = chiave => String(chiave || '').split(SEP_COMP)[0].trim();
 const diPf = (chiave, pf) => !!pf && String(chiave || '').startsWith(pf + SEP_COMP);
+function impostaStagioneNuova(tr, st) { // Collezione di una riga nuova incollata (es. SKU + Collezione da Excel): solo una collezione dell'articolo
+  const n = S.nuove[Number(tr.dataset.n)]; st = String(st ?? '').trim().toUpperCase();
+  const ok = n && st ? stagioniCon(n.sku).find(x => x.toUpperCase() === st) : undefined; if (ok === undefined) return false;
+  n.stagione = ok; n.preparazione = prepDi(n.sku, ok); if (!compNuova(n)) n.componente = '';
+  for (const k of ['stagione', 'preparazione', 'componente']) { const t = $(`td[data-k="${k}"]`, tr); if (t) t.innerHTML = cellaNuova(n, k); }
+  aggiornaCelleNuova(tr, n); salvaNuoveLocale(); aggiornaBarraNuove(); return true;
+}
 function compNuova(n) { return compsDi(n.sku, n.stagione).find(c => c.chiave === n.componente); }
 function pseudoRiga(n) { const c = compNuova(n); return { ...n, tm: c ? c.tm : null, stato_calc: n.stato_elab === 'Non Richiedere' ? 'Non richiedere' : 'Da elaborare' }; }
 function mancanti(n) {
@@ -1251,8 +1261,8 @@ function cellaNuovaBase(n, k) {
     case 'conceria': return `<select data-f="conceria" style="min-width:80px">${opzioni(S.ana.concerie, n.conceria)}</select>`;
     case 'team_leader': return `<input data-f="team_leader" list="dl-operatori" value="${esc(n.team_leader)}" style="min-width:110px">`;
     case 'componente': return `<select data-f="componente" style="min-width:180px" ${comps.length ? '' : 'disabled'}>${opzioniComponenti(comps.length ? n.sku : '', n.componente, n.stagione)}</select>`;
-    case 'stagione': { const l = stagioniCon(n.sku), cur = n.stagione || stagDef(n.sku);
-      return `<select data-f="stagione" style="min-width:60px" ${l.length ? '' : 'disabled'} title="Collezione dei componenti">${l.length ? l.map(s => `<option value="${esc(s)}" ${s === cur ? 'selected' : ''}>${esc(s || '—')}</option>`).join('') : '<option value="">—</option>'}</select>`; }
+    case 'stagione': { const cur = stagioniCon(n.sku).length ? n.stagione || stagDef(n.sku) : ''; if (cur && !n.stagione) n.stagione = cur; // si compila da sola con l'articolo scelto nel menu (niente menu qui)
+      return `<span class="coll-auto" title="Si compila da sola con l'articolo scelto. Per un'altra collezione scegli dal menu dello SKU la voce con quella collezione">${esc(cur || '—')}</span>`; }
     case 'sku': return `<input data-f="sku" list="dl-articoli" value="${esc(n.sku)}" placeholder="Articolo" autocomplete="off" style="min-width:160px">`;
     case 'descrizione': return esc(S.art.get(n.sku) || '');
     case 'pz_ko': return `<input data-f="pz_ko" type="number" min="1" step="1" inputmode="numeric" value="${esc(n.pz_ko)}" style="width:56px;text-align:center">`;
@@ -1268,7 +1278,7 @@ function cellaNuovaBase(n, k) {
   }
 }
 // righe nuove: colonne che l'app compila da sola (grigie, come le colonne calcolate del Database)
-const OBBLIGATORI = { sku: 1, stagione: 1, componente: 1, pz_ko: 1, motivazione: 1 }; // * rosso nell'intestazione
+const OBBLIGATORI = { sku: 1, componente: 1, pz_ko: 1, motivazione: 1 }; // la collezione no: si compila da sola con l'articolo // * rosso nell'intestazione
 const AUTO_NUOVA = { preparazione: "Si compila da sola dall'articolo (Database › Articoli)", scheda: 'È il reparto scelto in alto', numero: 'Lo assegna il magazzino', descrizione: 'Si compila da sola dallo SKU', responsabilita: 'Si compila da sola dalla motivazione',
   minuti: 'Si calcola al salvataggio', totale_eur: 'Si calcola al salvataggio', stato: 'Si calcola da solo' };
 function rigaNuovaHtml(n, j, cols) {
@@ -1335,7 +1345,8 @@ async function xSalvaPend() {
 }
 let XS = null, xTrascina = false, xRiempi = null, xManiglia = null;
 const xCampo = td => td && td.querySelector('input[data-f], select[data-f], textarea[data-f]');
-const xOk = td => { if (td && td.dataset && td.dataset.k && td.closest('#an-tab')) return td.dataset.ed === '1'; const el = xCampo(td); return !!el && !el.disabled && !el.readOnly && el.type !== 'checkbox'; };
+const xColl = td => !!(td && td.dataset && td.dataset.k === 'stagione' && td.closest('tr.riga-nuova')); // Collezione delle righe nuove: testo, ma resta una colonna della griglia
+const xOk = td => { if (td && td.dataset && td.dataset.k && td.closest('#an-tab')) return td.dataset.ed === '1'; if (xColl(td)) return !!(S.nuove[Number(td.parentElement.dataset.n)] || {}).sku; const el = xCampo(td); return !!el && !el.disabled && !el.readOnly && el.type !== 'checkbox'; };
 const xGriglia = td => { const tr = td && td.closest('tr'); return tr ? GRIGLIE.find(g => tr.matches(g.righeSel)) : null; };
 const xRighe = g => $$(g.righeSel);
 const xColonne = tr => [...tr.cells].filter(xOk).map(td => td.cellIndex); // solo le celle che si scrivono a mano
@@ -1366,6 +1377,7 @@ function xMostra() {
 }
 new MutationObserver(() => { if (XS && !xTrascina && !xRiempi) { clearTimeout(xMostra.t); xMostra.t = setTimeout(xMostra, 60); } }).observe(document.body, { childList: true, subtree: true });
 function xLeggi(td) {
+  if (xColl(td)) return (S.nuove[Number(td.parentElement.dataset.n)] || {}).stagione || '';
   if (td.dataset.k && td.closest('#an-tab')) { const x = (S.cache.ana || []).find(r => String(r.id) === td.parentElement.dataset.id); const v = x ? x[td.dataset.k] : ''; return v === null || v === undefined ? '' : typeof v === 'number' ? String(v).replace('.', ',') : String(v); }
   const el = xCampo(td); return el ? el.value : '';
 }
@@ -1385,6 +1397,7 @@ function xScrivi(g, chiave, col, v) { // scrive come se l'avesse scritto l'utent
     let val = String(v ?? '').trim(); if (val && td.classList.contains('n')) { const n = xNumero(val); if (n !== null) val = String(n); }
     XPEND.push({ id: Number(chiave), campo: td.dataset.k, valore: val }); return true;
   }
+  if (xColl(td)) return impostaStagioneNuova(tr, v);
   const el = xCampo(td); v = String(v ?? '').trim();
   if (el.tagName === 'SELECT') {
     const o = [...el.options].find(o => o.value === v) || [...el.options].find(o => o.textContent.trim().toLowerCase() === v.toLowerCase());
