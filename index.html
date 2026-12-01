@@ -202,7 +202,6 @@ tr.riga-nuova select:disabled{opacity:.55}
 tr.riga-nuova .errato{border:2px solid var(--rosso)!important;background:#fff0f0!important}
 tr.riga-nuova td{position:relative}
 tr.riga-nuova td.c-auto{background:#e6e6e6!important;color:#555;font-style:normal}
-tr.riga-nuova td.c-auto.c-desc{background:#fff!important;color:#433dff;font-style:italic}
 table.foglio td.c-tot,tr.riga-nuova td.c-auto.c-tot{color:#d00000;font-weight:600} /* Totale € in rosso */ /* righe nuove: celle che si compilano da sole (non a mano) */
 .replica{position:absolute;top:2px;right:2px;z-index:2;display:none;width:20px;height:20px;border-radius:50%;border:1.5px solid #BDFF23;background:#fff;color:#5E8A00;font-size:12px;font-weight:700;line-height:16px;padding:0;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.2)}
 .replica:hover{background:#BDFF23;color:#111}
@@ -610,6 +609,7 @@ tr.sel td{background:#fff4d6!important}
 #r-tab tr.riga-nuova td[data-k="sku"] input:focus{outline:none;transform:scale(1.04);box-shadow:0 0 0 3px rgba(189,255,35,.5),0 3px 6px rgba(0,0,0,.2),inset 0 2px 2px rgba(255,255,255,.9)}
 /* Collezione delle righe nuove: si compila da sola con l'articolo scelto nel menu dello SKU → grigia come le altre celle automatiche */
 #r-tab tr.riga-nuova td[data-k="stagione"]{background:#e6e6e6!important}
+#r-tab tr.riga-nuova td[data-k="stagione"]{background:#e6e6e6!important} /* automatica: grigia */
 #r-tab tr.riga-nuova td[data-k="stagione"] .coll-auto{color:#555;font-weight:500;font-style:normal}
 /* Database › Componenti: colonne dei secondi colorate per reparto */
 table.foglio th.rep{color:#fff!important;font-weight:700!important;font-style:normal;letter-spacing:.2px}
@@ -1129,7 +1129,7 @@ function classeCella(k, r) {
     case 'note': c.push('c-note'); if (nota) c.push('nota'); break;
     case 'materiale': if (/^SOLO/i.test(r.materiale || '')) c.push('solo'); break;
   }
-  if (AUTO_NUOVA[k] && k !== 'descrizione') c.push('c-auto-s'); // la descrizione resta bianca // colonne che si compilano da sole: grigie anche nelle righe salvate
+  if (AUTO_NUOVA[k] || k === 'stagione') c.push('c-auto-s'); // automatiche (descrizione e collezione comprese): grigie // colonne che si compilano da sole: grigie anche nelle righe salvate
   if (k === 'totale_eur') c.push('c-tot');
   return c.join(' ');
 }
