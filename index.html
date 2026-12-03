@@ -2130,7 +2130,7 @@ function eventiNuove() {
       const ts = $('td[data-k="stagione"]', tr); if (ts) ts.innerHTML = cellaNuova(n, 'stagione');
       const td = $('td[data-k="componente"]', tr); td.innerHTML = cellaNuova(n, 'componente');
       el.classList.toggle('errato', !!cod && !S.compPerPf.has(cod));
-      if (S.compPerPf.has(cod) && e.type === 'change') $('select', td).focus();
+      // si resta sul campo appena compilato: niente salto automatico al Componente (la barra non scorre da sola)
     } else if (f === 'stagione') { // altra stagione: il componente resta se esiste anche lì
       n.stagione = el.value; n.preparazione = prepDi(n.sku, n.stagione);
       { const tp = $('td[data-k="preparazione"]', tr); if (tp) tp.innerHTML = cellaNuova(n, 'preparazione'); }
