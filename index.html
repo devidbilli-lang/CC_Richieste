@@ -503,11 +503,11 @@ body.con-pannello main{padding-bottom:52vh}
 .login{--alone:#87e8ff;max-width:380px;margin:9vh auto;background:#fff;border:2px solid var(--alone);border-radius:16px;padding:26px;box-shadow:0 0 10px 2px var(--alone),0 18px 50px rgba(0,0,0,.08);animation:aloneLogin 2.8s ease-in-out infinite} /* bordo al neon del colore dell'app, come la pillola del profilo */
 @keyframes aloneLogin{0%,100%{box-shadow:0 0 6px 1px var(--alone),0 18px 50px rgba(0,0,0,.08)}50%{box-shadow:0 0 22px 6px var(--alone),0 18px 50px rgba(0,0,0,.08)}}
 .login h1{margin:0 0 18px;font-size:22px;text-align:center}
-.login-loghi{display:flex;align-items:center;justify-content:center;gap:18px;margin:2px 0 14px}
+.login-loghi{display:flex;align-items:center;justify-content:center;gap:18px;height:72px;margin:2px 0 14px} /* altezza fissa: riquadro identico in CC e LV */
 .login-dimar{height:34px;width:auto;display:block}
 .login-logo{display:flex;align-items:center;padding-left:18px;border-left:1px solid var(--bordo)}
 .login-logo:empty{display:none}
-.login-logo img{max-height:62px;max-width:170px;display:block} /* CC: stessa altezza del logo LV (il file viene ritagliato dai margini vuoti) */
+.login-logo img{max-height:62px;max-width:170px;display:block} /* stessa misura in CC e LV (il logo viene ritagliato dai margini vuoti) */
 .login .marchio{font-weight:800;letter-spacing:.08em;color:var(--testo);font-size:13px}
 .login .logo-img{max-height:70px;max-width:100%;margin:0 auto 14px}
 .pw{position:relative}
