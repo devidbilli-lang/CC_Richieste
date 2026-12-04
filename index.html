@@ -1488,9 +1488,11 @@ const CEL_CAMPI = { data: 'data', bollettino: 'testo', conceria: 'scelta', team_
 const CE_FACOLTATIVI = ['bollettino', 'conceria', 'team_leader', 'operatore', 'note', 'numero'];
 const CE_NOMI = { data: 'Data', bollettino: 'Bollettino', conceria: 'Conceria', team_leader: 'Team leader', componente: 'Componente', pz_ko: 'Pz KO', motivazione: 'Motivazione', operatore: 'Operatore', note: 'Note', numero: 'Codice richiesta' };
 let CE = null;
+const cellaGrigia = k => (!!AUTO_NUOVA[k] || k === 'stagione') && !(k === 'numero' && isMag()); // colonne automatiche (grigie)
 const ceModificabile = (r, k) => !!r && puoModificare(r) && !!CEL_CAMPI[k] && (k !== 'numero' || isMag());
 function dblCella(e, i) {
   const r = S.cache.righe[i], td = e.target.closest('td[data-k]'), k = td && td.dataset.k;
+  if (td && puoModificare(r) && cellaGrigia(k) && !isAdmin()) return toast('Cella grigia: si compila da sola, la modifica solo l\'amministratore', 'err');
   if (!td || !ceModificabile(r, k)) return apriRiga(i); // articolo, collezione, colonne calcolate, righe di altri reparti: la finestra della riga
   e.preventDefault(); const s = window.getSelection(); if (s) s.removeAllRanges();
   editaCella(td, r, k);
@@ -1544,6 +1546,7 @@ async function ceSalva() {
 }
 async function svuotaCella(td) { // Canc su una cella scelta con un clic: si svuota solo quella (i campi obbligatori si cambiano col doppio clic)
   const tr = td.closest('tr[data-rid]'), r = tr && S.cache.righe.find(x => x.id === Number(tr.dataset.rid)), k = td.dataset.k;
+  if (r && puoModificare(r) && cellaGrigia(k)) return toast('Cella grigia: si compila da sola, non si cancella', 'err');
   if (!ceModificabile(r, k)) return;
   if (!CE_FACOLTATIVI.includes(k)) return toast(`${CE_NOMI[k]} è obbligatorio: doppio clic sulla cella per cambiarlo`, 'err');
   if (!String(r[k] ?? '').trim()) return;
@@ -2279,14 +2282,21 @@ function eventiNuove() {
     salvaNuoveLocale(e.type === 'change'); aggiornaBarraNuove();
   };
   tb.addEventListener('input', agg); tb.addEventListener('change', agg);
-  // Articolo come in Google Fogli: entrando nella cella il codice è tutto selezionato (si riscrive o si cancella con un tasto);
-  // Canc (o ← con tutto selezionato) svuota la cella e con lei componente, collezione e preparazione, senza togliere la riga
-  tb.addEventListener('focusin', e => { const el = e.target; if (el.matches && el.matches('tr.riga-nuova input[data-f="sku"]')) { el.select(); el.dataset.tuttoSel = '1'; } });
-  tb.addEventListener('mouseup', e => { const el = e.target; if (el.dataset && el.dataset.tuttoSel) { delete el.dataset.tuttoSel; if (el.selectionStart === 0 && el.selectionEnd === el.value.length) e.preventDefault(); } });
+  // celle delle righe nuove come in Google Fogli: entrando nella cella il valore è tutto selezionato (si riscrive subito);
+  // Canc o ← svuotano la cella intera (l'articolo svuota anche componente, collezione e preparazione), senza togliere la riga;
+  // dopo il primo tasto si è «dentro» la cella e Canc/← cancellano un carattere alla volta. Le celle grigie non si toccano.
+  const IN_NUOVA = 'tr.riga-nuova input[data-f]';
+  tb.addEventListener('focusin', e => { const el = e.target; if (!el.matches || !el.matches(IN_NUOVA)) return; try { el.select(); } catch (_) { } el.dataset.fresco = '1'; el.dataset.tuttoSel = '1'; });
+  tb.addEventListener('mouseup', e => { const el = e.target; if (el.dataset && el.dataset.tuttoSel) { delete el.dataset.tuttoSel; if (el.type !== 'date') e.preventDefault(); } });
   tb.addEventListener('keydown', e => {
-    const el = e.target; if (!el.matches || !el.matches('tr.riga-nuova input[data-f="sku"]') || !el.value) return;
-    const tutto = el.selectionStart === 0 && el.selectionEnd === el.value.length;
-    if (e.key === 'Delete' || (e.key === 'Backspace' && tutto)) { e.preventDefault(); el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+    const el = e.target; if (!el.matches || !el.matches(IN_NUOVA) || e.ctrlKey || e.metaKey || e.altKey) return;
+    let tutto = el.dataset.fresco === '1';
+    try { if (typeof el.selectionStart === 'number' && el.value) tutto = tutto || (el.selectionStart === 0 && el.selectionEnd === el.value.length); } catch (_) { }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && tutto && el.value !== '') {
+      e.preventDefault(); if (MR && MR.el === el) mrChiudi();
+      el.value = ''; delete el.dataset.fresco;
+      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (e.key.length === 1 || e.key === 'Delete' || e.key === 'Backspace' || e.key.startsWith('Arrow')) delete el.dataset.fresco;
   });
   // ⇊ copia il valore della cella su tutte le righe nuove (senza togliere il cursore dal campo)
   const ferma = e => { if (e.target.closest('.replica')) e.preventDefault(); };
@@ -2538,7 +2548,7 @@ function formRiga(r, pre) {
       <label class="fr-c s2" title="${nuova ? "Si compila da sola dall'articolo (Database › Articoli)" : "Quella registrata quando la riga è stata salvata: cambia solo se la riga passa a un altro articolo"}">${et('Preparazione')}<input id="e-prep" value="${esc(nuova ? (pf ? prepDi(pf, stF) : '') : d.preparazione || '')}" readonly class="c-auto"></label>`)}
     ${sez('Articolo', `
       <label class="fr-c s5">${et('Codice articolo', 1)}<input id="e-art" list="dl-articoli" value="${esc(pf ? pf + ' — ' + (S.art.get(pf) || '') : '')}" placeholder="Codice PF o descrizione…" autocomplete="off" ${ro}></label>
-      <label class="fr-c s2">${et('Collezione', 1)}<select id="e-stag" ${dis || (pf ? '' : 'disabled')}>${opzioniStagione(pf, stF)}</select></label>
+      <label class="fr-c s2">${et('Collezione', 1)}<select id="e-stag" ${dis || (pf && isAdmin() ? '' : 'disabled')} title="${isAdmin() ? '' : 'Si compila con l\'articolo scelto (anche dal menu dello SKU): la cambia solo l\'amministratore'}">${opzioniStagione(pf, stF)}</select></label>
       <label class="fr-c s5">${et('Componente', 1)}<select id="e-comp" ${dis || (pf ? '' : 'disabled')}>${opzioniComponenti(pf, d.componente, stF)}</select></label>`)}
     ${sez('Difetto', `
       <label class="fr-c s2">${et('Pz KO', 1)}<input type="number" min="0" step="1" id="e-pz" value="${esc(d.pz_ko ?? '')}" ${ro}></label>
@@ -2576,7 +2586,7 @@ function formRiga(r, pre) {
     if (soloStagione !== true) { // altro articolo: la collezione torna la più recente (o resta se l'articolo ce l'ha)
       const o = S.artOpz && S.artOpz.get(art.value.trim()), st0 = o && o.pf === p ? o.st : $('#e-stag').value; // scelto dal menu: anche la collezione
       $('#e-stag').innerHTML = opzioniStagione(p, stagioniCon(p).includes(st0) ? st0 : stagDef(p));
-      $('#e-stag').disabled = !S.compPerPf.has(p);
+      $('#e-stag').disabled = !S.compPerPf.has(p) || !isAdmin();
     }
     const st = $('#e-stag').value;
     $('#e-comp').innerHTML = opzioniComponenti(S.compPerPf.has(p) ? p : '', diPf(cur, p) && compsDi(p, st).some(c => c.chiave === cur) ? cur : '', st);
