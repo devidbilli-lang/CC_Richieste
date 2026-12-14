@@ -892,6 +892,7 @@ async function api(path, { method = 'GET', body, query, tentativo = 0 } = {}) {
   try {
     res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   } catch (e) { throw new Error('Server non raggiungibile. Controlla la connessione.'); }
+  const nuovo = res.headers.get('X-Token'); if (nuovo && S.token) S.token = nuovo; // gettone rinnovato finché l'app è in uso
   let data;
   try { data = await res.json(); } catch (e) { data = { errore: 'Risposta non valida dal server (' + res.status + ')' }; }
   if (res.status === 401 && S.token && path !== '/api/login') { esci(true); throw new Error(data.errore || 'Sessione scaduta'); }
@@ -979,7 +980,7 @@ function prepAnagrafiche(a) {
   $('#dl-articoli').innerHTML = [...S.artOpz.keys()].map(v => `<option value="${esc(v)}">`).join('');
   $('#dl-componenti').innerHTML = [...S.compSet].map(k => `<option value="${esc(k)}">`).join('');
 }
-async function caricaAnagrafiche() { prepAnagrafiche(await api('/api/anagrafiche')); }
+async function caricaAnagrafiche() { if (S.profilo && S.profilo.ruolo === 'it') return; prepAnagrafiche(await api('/api/anagrafiche')); } // IT: solo la Sicurezza
 // collezioni dell'articolo che hanno componenti; quella proposta è la più recente
 const stagioniCon = pf => (S.stagioniPf.get(pf) || []).filter(st => (S.compSt.get(pf + '|' + st) || []).length);
 const stagDef = pf => { const l = stagioniCon(pf); return l.length ? l[l.length - 1] : ''; };
@@ -1120,11 +1121,18 @@ async function schermataLogin() {
   await caricaLogo();
   const ll = $('#login-logo'); if (ll) { ll.innerHTML = logoLogin(); logoLoginRitaglia(); }
 }
+// Email di Cloudflare Zero Trust di chi ha aperto la pagina: Cloudflare la dà sullo stesso indirizzo della pagina
+// (/cdn-cgi/access/get-identity). Vuota se la pagina non è dietro Zero Trust. Al massimo 1,5 secondi di attesa.
+const ZT_EMAIL = (async () => { try {
+  const r = await Promise.race([fetch('/cdn-cgi/access/get-identity', { credentials: 'same-origin', cache: 'no-store' }), new Promise(ok => setTimeout(() => ok(null), 4000))]);
+  if (!r || !r.ok) return ''; const j = await r.json(); return String((j && j.email) || '').slice(0, 160);
+} catch (e) { return ''; } })();
+const emailZT = () => Promise.race([ZT_EMAIL, new Promise(ok => setTimeout(() => ok(''), 1500))]);
 async function entra() {
   const password = $('#l-pw').value;
   if (!password) { $('#l-pw').focus(); return toast('Inserisci la password', 'err'); }
   try {
-    const r = await api('/api/login', { method: 'POST', body: { password, ultimo: store.get('rcc_ultimo') || '' } });
+    const r = await api('/api/login', { method: 'POST', body: { password, zt: await emailZT(), ultimo: store.get('rcc_ultimo') || '' } });
     S.token = r.token; S.profilo = r.profilo;
     store.set('rcc_ultimo', r.profilo.nome); // solo per riconoscere prima la password su questo dispositivo, non la sessione
     await caricaAnagrafiche();
@@ -1141,7 +1149,8 @@ function esci(scaduta) {
 /* ---------- struttura app ---------- */
 // Preparazione DG, Tingitura e RMA: riepilogo dei Pz KO con la loro responsabilità da tutti i fogli
 const RESPONSABILITA = ['Preparazione', 'Tingitura', 'RMA'];
-const NOMI_RUOLI = { scheda: 'Linea (solo il suo foglio)', magazzino: 'Collaboratore', admin: 'Amministratore' };
+const NOMI_RUOLI = { scheda: 'Linea (solo il suo foglio)', magazzino: 'Collaboratore', admin: 'Amministratore', it: 'IT (solo Sicurezza)' };
+const BRAND_SIC = 'CC';
 // responsabilità del reparto: in CC il foglio RMA si chiude all'entrata in preparazione, ma la sua responsabilità resta RMA
 function respProfilo() {
   const p = S.profilo; if (!p || p.ruolo !== 'scheda') return '';
@@ -1152,11 +1161,12 @@ function respProfilo() {
 function voci() {
   const r = S.profilo.ruolo;
   const v = [];
+  if (r === 'it') return [['sicurezza', 'Sicurezza']];
   // admin: tutto · magazzino: Inserimento Dati di tutte le linee (vede e modifica), Da elaborare, Avanzamento, Modulo · linea: solo il proprio foglio (col suo nome)
   v.push(['foglio', r === 'scheda' ? S.profilo.nome : 'Inserimento Dati']);
   if (r !== 'scheda') { v.push(['elabora', 'Da elaborare']); v.push(['avanzamento', 'Avanzamento']); v.push(['modulo', 'Modulo']); }
   if (r === 'admin' || respProfilo()) v.push(['responsabilita', r === 'scheda' ? 'Riepilogo ' + respProfilo() : 'Responsabilità']); // il magazzino non la vede; l'amministratore: tutte; le linee: la loro
-  if (r === 'admin') { v.push(['analytics', 'Data Analytics']); v.push(['anagrafiche', 'Database']); v.push(['profili', 'Profili']); v.push(['import', 'Importa']); }
+  if (r === 'admin') { v.push(['analytics', 'Data Analytics']); v.push(['anagrafiche', 'Database']); v.push(['profili', 'Profili']); v.push(['import', 'Importa']); v.push(['sicurezza', 'Sicurezza']); }
   return v;
 }
 /* ===================== AGGIORNAMENTO QUASI IN TEMPO REALE =====================
@@ -1171,6 +1181,7 @@ const RICARICA_VISTA = {
   modulo: () => { if (!S.cache.modulo) return; S.cache.modulo = null; return caricaModulo(); },
   responsabilita: () => caricaResponsabilita(),
   analytics: () => caricaAnalytics(),
+  sicurezza: () => caricaSicurezza(),
 };
 // mentre si scorre una tabella l'aggiornamento dagli altri aspetta: ridisegnarla a metà dello scorrimento la faceva saltare
 let ultimoScorrimento = 0, tmScorre = null;
@@ -1210,7 +1221,8 @@ async function controllaNovita() {
   if (!S.token || document.hidden || S.controllo) return;
   S.controllo = true;
   try {
-    const { v, a } = await api('/api/versione');
+    const { v, a, s } = await api('/api/versione');
+    if (s !== undefined) { badgeSic(s); if (S.sicLetti !== undefined && s > S.sicLetti && S.vista === 'sicurezza') caricaSicurezza(); S.sicLetti = s; }
     if (S.versione === undefined) { S.versione = v; S.versioneAna = a; }
     else {
       if (v !== S.versione) { S.versione = v; S.novita = true; if (isMag()) aggiornaContaElabora(); }
@@ -1223,7 +1235,7 @@ async function controllaNovita() {
 }
 // Anagrafiche cambiate (articolo, componente, motivazione, operatore nuovi…): si ricaricano quando servono davvero, cioè appena
 // l'utente entra in una casella per inserire dati, apre una riga o cambia sezione (non a ogni salvataggio: sono migliaia di righe).
-const SEZ_DB = ['anagrafiche', 'profili', 'import'];
+const SEZ_DB = ['anagrafiche', 'profili', 'import', 'sicurezza'];
 async function aggiornaAnaSeServe() {
   if (!S.anaVecchie || S.caricoAna || SEZ_DB.includes(S.vista)) return;
   S.caricoAna = true;
@@ -1250,7 +1262,7 @@ function mostraApp() {
   avviaNovita(); S.versione = undefined; controllaNovita(); // punto di partenza: i dati appena caricati
   const p = S.profilo;
   $('#app').innerHTML = `<header><div class="barra">
-    <nav id="nav">${voci().map(([k, t]) => `<button data-v="${k}" class="${['anagrafiche', 'profili', 'import'].includes(k) ? 't-grigio' : 't-arancio'}" onclick="vai('${k}')">${t}<span class="conta nascosto" id="c-${k}"></span></button>`).join('')}</nav>
+    <nav id="nav">${voci().map(([k, t]) => `<button data-v="${k}" class="${['anagrafiche', 'profili', 'import', 'sicurezza'].includes(k) ? 't-grigio' : 't-arancio'}" onclick="vai('${k}')">${t}<span class="conta nascosto" id="c-${k}"></span></button>`).join('')}</nav>
     <span class="spazio"></span>
     <div class="marchio-app"><small>CC_Richieste</small></div>
     <div id="presenti" class="presenti"></div>
@@ -1267,9 +1279,9 @@ function vai(v) {
   S.inMod = null; // cambiando sezione la riga in modifica si lascia
   S.vista = v; store.set('rcc_vista_' + S.profilo.nome, v);
   $$('#nav button').forEach(b => b.classList.toggle('att', b.dataset.v === v));
-  document.body.classList.toggle('sez-grigia', ['anagrafiche', 'profili', 'import'].includes(v)); // tabelle con intestazione grigia
+  document.body.classList.toggle('sez-grigia', ['anagrafiche', 'profili', 'import', 'sicurezza'].includes(v)); // tabelle con intestazione grigia
   chiudiPop();
-  const f = { foglio: vistaFoglio, elabora: vistaElabora, avanzamento: vistaAvanzamento, modulo: vistaModulo, responsabilita: vistaResponsabilita, analytics: vistaAnalytics, anagrafiche: vistaAnagrafiche, profili: vistaProfili, import: vistaImport }[v];
+  const f = { foglio: vistaFoglio, elabora: vistaElabora, avanzamento: vistaAvanzamento, modulo: vistaModulo, responsabilita: vistaResponsabilita, analytics: vistaAnalytics, anagrafiche: vistaAnagrafiche, profili: vistaProfili, import: vistaImport, sicurezza: vistaSicurezza }[v];
   $('#vista').innerHTML = '';
   f();
   aggiornaAnaSeServe(); // se nel frattempo sono cambiate le anagrafiche
@@ -5471,6 +5483,85 @@ async function delAna(id) {
   try { const r = await api(`/api/admin/tabella/${t}/${id}`, { method: 'DELETE' }); chiudiModale(); toast(r.componenti ? `Eliminato · ${fmtN(r.componenti)} componenti eliminati` : 'Eliminato', 'ok'); caricaAna(S.filtri.anaOff || 0, { mantieni: true }); caricaAnagrafiche(); }
   catch (e) { toast(e.message, 'err'); }
 }
+
+/* =====================================================================
+   SICUREZZA (amministratore e profilo IT) — come in NEXUS
+   ===================================================================== */
+const GRAVITA_SIC = { alta: ['Alta', 'background:var(--rosso-chiaro);color:var(--rosso)'], media: ['Media', 'background:var(--ambra-chiaro);color:var(--ambra)'], info: ['Info', 'background:var(--grigio-chiaro);color:var(--tenue)'] };
+const MOTIVI_SIC = { senza: 'Senza login', scaduto: 'Gettone scaduto', chiuso: 'Sessione chiusa', falso: 'Gettone falso', profilo: 'Profilo non attivo', chiave: 'Chiave sbagliata', it: 'IT fuori dalla Sicurezza' };
+const RUOLI_SIC = { admin: 'Amministratore', magazzino: 'Collaboratore', scheda: 'Linea', it: 'IT' };
+const quandoSic = ms => ms ? new Date(Number(ms)).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+function badgeSic(n) { const el = $('#c-sicurezza'); if (!el) return; el.textContent = fmtN(n); el.classList.toggle('nascosto', !n); }
+function tabSic(titolo, info, testa, righe, vuoto) {
+  return `<div class="card" style="margin-top:14px"><h3 style="margin:0 0 4px">${titolo}</h3>${info ? `<p class="sub" style="margin:0 0 10px">${info}</p>` : ''}
+    ${righe.length ? `<div class="tabwrap" style="max-height:340px;overflow:auto"><table><thead><tr>${testa.map(t => `<th>${t}</th>`).join('')}</tr></thead><tbody>${righe.join('')}</tbody></table></div>` : `<div class="vuoto" style="padding:14px">${vuoto}</div>`}</div>`;
+}
+async function vistaSicurezza() {
+  if (!$('#sic')) $('#vista').innerHTML = '<div id="sic"><div class="vuoto">Caricamento…</div></div>';
+  return caricaSicurezza();
+}
+async function caricaSicurezza() {
+  try {
+    const d = await api('/api/sicurezza');
+    if (S.vista !== 'sicurezza' || !$('#sic')) return;
+    S.cache.sic = d;
+    const da = d.allarmi.filter(a => !Number(a.letto)).length; badgeSic(da);
+    const ntfyCasuale = `dimar-${BRAND_SIC.toLowerCase()}-` + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+    const backupAdmin = d.backup_admin && Date.now() - d.backup_admin < 7 * 864e5;
+    $('#sic').innerHTML = `<div class="card"><div class="riga-flex" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0;flex:1">Sicurezza</h2>
+        ${da ? `<button class="btn" onclick="sicLetti()">Segna ${da === 1 ? "l'allarme" : 'i ' + fmtN(da) + ' allarmi'} come letti</button>` : ''}
+        <button class="btn" style="background:var(--rosso);color:#fff;border-color:var(--rosso)" onclick="sicLoginTutti()">Fai rifare il login a tutti</button></div>
+      <p class="sub" style="margin:8px 0 0">Dopo il login ogni dispositivo riceve un gettone firmato valido ${d.durata_ore} ore, che si rinnova da solo finché l'app è in uso. Senza gettone il Worker non risponde.
+        Cambiando la password di un profilo, le sue sessioni aperte si chiudono. "Fai rifare il login a tutti" chiude subito tutte le sessioni (la tua resta aperta): usalo se vedi un allarme che non riconosci.
+        ${d.login_tutti ? `Ultima volta: ${quandoSic(d.login_tutti)}.` : ''}</p></div>
+      ${tabSic('Allarmi', 'Scattano per: 10 password sbagliate in 15 minuti dallo stesso indirizzo (o 30 in tutto), gettone falsificato, 5 chiavi sbagliate, 30 richieste rifiutate, login dall\'estero, da un indirizzo nuovo o senza Zero Trust, accesso con la CHIAVE_ADMIN.',
+        ['Quando', 'Gravità', 'Cosa è successo', 'Indirizzo', 'Paese'],
+        d.allarmi.map(a => { const g = GRAVITA_SIC[a.gravita] || GRAVITA_SIC.info; return `<tr style="${Number(a.letto) ? 'color:var(--tenue)' : 'font-weight:600'}"><td style="white-space:nowrap">${quandoSic(a.ts)}</td><td><span class="badge" style="${g[1]}">${g[0]}</span></td><td style="text-align:left;white-space:normal;min-width:320px">${esc(a.testo)}</td><td>${esc(a.ip)}</td><td>${esc(a.paese)}</td></tr>`; }),
+        'Nessun allarme.')}
+      ${tabSic('Accessi · ultimi 30 giorni', 'Ogni login riuscito, con l\'email di Cloudflare Zero Trust di chi ha aperto la pagina. "Senza Zero Trust" vuol dire che la pagina è stata aperta da un indirizzo non protetto.',
+        ['Quando', 'Profilo', 'Ruolo', 'Email Zero Trust', 'Indirizzo', 'Paese', 'Programma'],
+        d.accessi.map(a => `<tr><td style="white-space:nowrap">${quandoSic(a.ts)}</td><td><b>${esc(a.profilo)}</b></td><td>${esc(RUOLI_SIC[a.ruolo] || a.ruolo)}</td><td>${a.email ? esc(a.email) : '<span class="badge b-da">senza Zero Trust</span>'}</td><td>${esc(a.ip)}</td><td>${esc(a.paese)}</td><td>${esc(a.agente)}</td></tr>`),
+        'Nessun accesso registrato.')}
+      ${tabSic('Chiamate rifiutate · ultimi 7 giorni', 'Chi ha chiamato il Worker senza login, con un gettone scaduto o falso, o con una chiave sbagliata. Un gettone scaduto ogni tanto è normale (app rimasta aperta di notte).',
+        ['Giorno', 'Ultima', 'Indirizzo', 'Paese', 'Programma', 'Percorso', 'Motivo', 'Volte'],
+        d.chiamate.map(c => `<tr><td>${dIt(c.giorno)}</td><td style="white-space:nowrap">${quandoSic(c.ultimo)}</td><td>${esc(c.ip)}</td><td>${esc(c.paese)}</td><td>${esc(c.agente)}</td><td style="text-align:left">${esc(c.percorso)}</td><td>${esc(MOTIVI_SIC[c.motivo] || c.motivo)}</td><td>${fmtN(c.n)}</td></tr>`),
+        'Nessuna chiamata rifiutata.')}
+      <div class="card" style="margin-top:14px"><h3 style="margin:0 0 4px">Chiavi per chi non fa login</h3>
+        <p class="sub" style="margin:0 0 10px">Servono al backup notturno su Google Sheets, al posto della CHIAVE_ADMIN. Una chiave apre solo il backup; si vede una volta sola e nel database resta solo la sua impronta.</p>
+        ${backupAdmin ? `<p class="sub" style="margin:0 0 10px;color:var(--ambra);font-weight:600">⚠ Il backup notturno usa ancora la CHIAVE_ADMIN (ultimo uso ${quandoSic(d.backup_admin)}). Crea una chiave "Backup notturno" e mettila nello script Google come proprietà CHIAVE_BACKUP, poi togli CHIAVE_ADMIN dallo script.</p>` : ''}
+        <div class="riga-flex" style="gap:8px;flex-wrap:wrap"><input id="sic-k-nome" placeholder="A cosa serve (es. Backup notturno)" style="flex:1;min-width:220px"><button class="btn prim" onclick="sicCreaChiave()">Crea chiave</button></div>
+        ${d.chiavi.length ? `<div class="tabwrap" style="margin-top:10px"><table><thead><tr><th>Nome</th><th>Apre</th><th>Creata</th><th>Ultimo uso</th><th>Da indirizzo</th><th></th></tr></thead><tbody>
+          ${d.chiavi.map(k => `<tr><td><b>${esc(k.nome)}</b></td><td>Backup</td><td>${quandoSic(k.creata)}</td><td>${k.ultimo_uso ? quandoSic(k.ultimo_uso) : '<span class="badge b-no">mai</span>'}</td><td>${esc(k.ultimo_ip || '')}</td><td><button class="icona" title="Elimina la chiave" onclick="sicEliminaChiave(${k.id}, '${esc(String(k.nome).replace(/'/g, ''))}')">🗑</button></td></tr>`).join('')}</tbody></table></div>` : ''}</div>
+      <div class="card" style="margin-top:14px"><h3 style="margin:0 0 4px">Notifiche sul telefono</h3>
+        <p class="sub" style="margin:0 0 10px">Installa l'app gratuita <b>ntfy</b> (Android o iPhone), premi + e iscriviti al canale scritto qui sotto. Gli allarmi Alta e Media arrivano come notifica, senza nomi né email: solo ruolo, indirizzo e paese. Il nome del canale fa da password: deve essere difficile da indovinare.</p>
+        <div class="riga-flex" style="gap:8px;flex-wrap:wrap"><input id="sic-ntfy" value="${esc(d.ntfy)}" placeholder="${ntfyCasuale}" style="flex:1;min-width:220px;font-family:monospace">
+          ${d.ntfy ? '' : `<button class="btn" onclick="$('#sic-ntfy').value='${ntfyCasuale}'">Usa questo nome</button>`}
+          <button class="btn prim" onclick="sicSalvaNtfy()">Salva</button>${d.ntfy ? '<button class="btn" onclick="sicProvaNtfy()">Manda una prova</button>' : ''}</div></div>`;
+  } catch (e) { if (S.vista === 'sicurezza') toast(e.message, 'err'); }
+}
+async function sicLetti() { try { await api('/api/sicurezza/letti', { method: 'POST' }); badgeSic(0); S.sicLetti = 0; caricaSicurezza(); } catch (e) { toast(e.message, 'err'); } }
+async function sicLoginTutti() {
+  if (!confirm('Chiudere subito tutte le sessioni aperte?\n\nTutti (linee, magazzino, amministratori su altri dispositivi) dovranno rifare il login. La tua sessione resta aperta.')) return;
+  try { await api('/api/sicurezza/login-tutti', { method: 'POST' }); toast('Fatto: tutti gli altri devono rifare il login', 'ok'); caricaSicurezza(); } catch (e) { toast(e.message, 'err'); }
+}
+async function sicCreaChiave() {
+  const nome = $('#sic-k-nome').value.trim(); if (!nome) { $('#sic-k-nome').focus(); return toast('Scrivi a cosa serve la chiave', 'err'); }
+  try {
+    const r = await api('/api/sicurezza/chiavi', { method: 'POST', body: { nome } });
+    modale('Chiave · ' + esc(nome), `<p class="sub">Copiala adesso: <b>non si potrà più vedere</b>. Nello script Google del backup va in <b>Impostazioni progetto → Proprietà script</b> come <code>CHIAVE_BACKUP</code>.</p>
+      <div class="riga-flex" style="gap:8px"><input id="sic-k-val" readonly value="${esc(r.chiave)}" style="flex:1;font-family:monospace" onclick="this.select()"><button class="btn prim" onclick="navigator.clipboard.writeText($('#sic-k-val').value).then(()=>toast('Chiave copiata','ok'))">Copia</button></div>`,
+      `<button class="btn prim" onclick="chiudiModale()">Fatto, l'ho copiata</button>`);
+    caricaSicurezza();
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function sicEliminaChiave(id, nome) {
+  if (!confirm(`Eliminare la chiave "${nome}"? Chi la usa (es. il backup notturno) verrà rifiutato.`)) return;
+  try { await api('/api/sicurezza/chiavi/' + id, { method: 'DELETE' }); toast('Chiave eliminata', 'ok'); caricaSicurezza(); } catch (e) { toast(e.message, 'err'); }
+}
+async function sicSalvaNtfy() {
+  try { await api('/api/sicurezza/ntfy', { method: 'PUT', body: { topic: $('#sic-ntfy').value.trim() } }); toast('Canale salvato', 'ok'); caricaSicurezza(); } catch (e) { toast(e.message, 'err'); }
+}
+async function sicProvaNtfy() { try { await api('/api/sicurezza/ntfy/prova', { method: 'POST' }); toast('Notifica mandata: controlla il telefono', 'ok'); } catch (e) { toast(e.message, 'err'); } }
 
 /* =====================================================================
    PROFILI (admin)
